@@ -1,0 +1,61 @@
+pipeline {
+    agent any
+    tools{
+        maven 'mymaven'
+    }
+
+    stages {
+        stage('code') {
+            steps {
+                git branch: 'main', url: 'https://github.com/kairashiva12/docker-webapp-k8s.git'
+            }
+        }
+        stage('build'){
+            steps{
+                sh 'mvn clean install'
+            }
+        }
+        stage('CQA'){
+            steps{
+                 withSonarQubeEnv('mysonar') {
+                     sh "mvn clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=jenkins -Dsonar.projectName='jenkins'"
+                }
+            }
+        }
+        stage('quality-gates'){
+            steps{
+                waitForQualityGate abortPipeline: true, credentialsId: 'sonar-creds'
+            }
+        }
+        stage('docker-images'){
+            steps{
+            sh 'docker build -t appimage .'
+            sh 'docker build -t db Docker-db/'
+            }
+        }
+        stage('trivy'){
+            steps{
+                sh 'trivy image appimage>> appimage_report.txt'
+                sh 'trivy image db>> dbimage_report.txt'
+            }
+        }
+        stage('docker-registry'){
+            steps{
+                withDockerRegistry(credentialsId: 'dockerhub-creds') { 
+                    sh 'docker tag appimage shivagoud2001/appimage:v1'
+                    sh 'docker tag db shivagoud2001/dbimg:v1'
+                    sh 'docker push shivagoud2001/appimage:v1'
+                    sh 'docker push shivagoud2001/dbimg:v1'
+                }
+            }
+        }
+        stage('docker-compose'){
+            steps{
+                sh 'docker-compose up -d '
+                sh 'sleep 20'
+                sh 'docker ps '
+            }
+        }
+    }
+    
+}
